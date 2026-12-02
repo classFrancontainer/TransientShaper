@@ -1,0 +1,94 @@
+name: Build plugin
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -B build -A x64
+
+      - name: Configure (macOS, universal arm64 + x86_64)
+        if: runner.os == 'macOS'
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCOPY_AFTER_BUILD=OFF -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Create PKG installer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ART=build/TransientShaper_artefacts/Release
+          mkdir -p pkgroot/vst3 pkgroot/au scripts
+          cp -R "$ART/VST3/Transient Shaper.vst3" pkgroot/vst3/
+          cp -R "$ART/AU/Transient Shaper.component" pkgroot/au/
+
+          # firma ad-hoc (richiesta dai Mac Apple Silicon)
+          codesign --force --deep -s - "pkgroot/vst3/Transient Shaper.vst3"
+          codesign --force --deep -s - "pkgroot/au/Transient Shaper.component"
+
+          # dopo l'installazione toglie la quarantena di macOS dai plugin
+          cat > scripts/postinstall << 'SH'
+          #!/bin/bash
+          xattr -cr "/Library/Audio/Plug-Ins/VST3/Transient Shaper.vst3" 2>/dev/null
+          xattr -cr "/Library/Audio/Plug-Ins/Components/Transient Shaper.component" 2>/dev/null
+          exit 0
+          SH
+          chmod +x scripts/postinstall
+
+          # pacchetto VST3 (non rilocabile: va sempre in /Library/Audio/Plug-Ins/VST3)
+          pkgbuild --analyze --root pkgroot/vst3 vst3.plist
+          /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" vst3.plist
+          pkgbuild --root pkgroot/vst3 --component-plist vst3.plist \
+            --install-location /Library/Audio/Plug-Ins/VST3 \
+            --identifier com.JIMMYSOUND.transientshaper.vst3 --version 0.1.0 \
+            --scripts scripts vst3.pkg
+
+          # pacchetto AU
+          pkgbuild --analyze --root pkgroot/au au.plist
+          /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" au.plist
+          pkgbuild --root pkgroot/au --component-plist au.plist \
+            --install-location /Library/Audio/Plug-Ins/Components \
+            --identifier com.JIMMYSOUND.transientshaper.au --version 0.1.0 \
+            --scripts scripts au.pkg
+
+          # installer unico
+          productbuild --package vst3.pkg --package au.pkg TransientShaper-macOS.pkg
+
+      - name: Create DMG (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ART=build/TransientShaper_artefacts/Release
+          mkdir -p dmg
+          cp -R pkgroot/vst3/"Transient Shaper.vst3" dmg/
+          cp -R pkgroot/au/"Transient Shaper.component" dmg/
+          ln -s /Library/Audio/Plug-Ins/VST3 "dmg/Trascina qui il VST3"
+          ln -s /Library/Audio/Plug-Ins/Components "dmg/Trascina qui l'AU"
+          hdiutil create -volname "Transient Shaper" -srcfolder dmg -ov -format UDZO TransientShaper-macOS.dmg
+
+      - name: Upload (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TransientShaper-Windows-VST3
+          path: build/TransientShaper_artefacts/Release/VST3
+
+      - name: Upload (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TransientShaper-macOS
+          path: |
+            TransientShaper-macOS.pkg
+            TransientShaper-macOS.dmg
