@@ -22,62 +22,6 @@ namespace
 }
 
 //==============================================================================
-// LookAndFeel sobrio
-//==============================================================================
-ProLookAndFeel::ProLookAndFeel()
-{
-    setColour (juce::Slider::textBoxTextColourId,       pro::text());
-    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-    setColour (juce::Slider::textBoxOutlineColourId,    juce::Colours::transparentBlack);
-    setColour (juce::Slider::textBoxHighlightColourId,  pro::neutral().withAlpha (0.3f));
-    setColour (juce::Label::textColourId,               pro::textDim());
-}
-
-void ProLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h,
-                                       float pos, float startAngle, float endAngle,
-                                       juce::Slider& s)
-{
-    auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (4.0f);
-    const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
-    const auto c = bounds.getCentre();
-    const auto accent = s.findColour (juce::Slider::rotarySliderFillColourId);
-    const float lw = 2.5f;
-    const float angle = startAngle + pos * (endAngle - startAngle);
-
-    const juce::PathStrokeType stroke (lw, juce::PathStrokeType::curved, juce::PathStrokeType::butt);
-
-    juce::Path track;
-    track.addCentredArc (c.x, c.y, radius, radius, 0.0f, startAngle, endAngle, true);
-    g.setColour (juce::Colour (0xff353a41));
-    g.strokePath (track, stroke);
-
-    float fromAngle = startAngle;
-    if (s.getMinimum() < 0.0 && s.getMaximum() > 0.0)
-        fromAngle = startAngle + (float) s.valueToProportionOfLength (0.0) * (endAngle - startAngle);
-
-    const float a0 = juce::jmin (fromAngle, angle), a1 = juce::jmax (fromAngle, angle);
-    if (a1 - a0 > 0.01f)
-    {
-        juce::Path val;
-        val.addCentredArc (c.x, c.y, radius, radius, 0.0f, a0, a1, true);
-        g.setColour (accent);
-        g.strokePath (val, stroke);
-    }
-
-    const float bodyR = radius - lw - 3.0f;
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff32363c), c.x, c.y - bodyR,
-                                             juce::Colour (0xff222529), c.x, c.y + bodyR, false));
-    g.fillEllipse (c.x - bodyR, c.y - bodyR, bodyR * 2.0f, bodyR * 2.0f);
-    g.setColour (juce::Colour (0xff3d424a));
-    g.drawEllipse (c.x - bodyR, c.y - bodyR, bodyR * 2.0f, bodyR * 2.0f, 1.0f);
-
-    const float dx = std::sin (angle), dy = -std::cos (angle);
-    g.setColour (pro::text());
-    g.drawLine (c.x + dx * bodyR * 0.30f, c.y + dy * bodyR * 0.30f,
-                c.x + dx * bodyR * 0.88f, c.y + dy * bodyR * 0.88f, 2.0f);
-}
-
-//==============================================================================
 // SpectrumAnalyser
 //==============================================================================
 SpectrumAnalyser::SpectrumAnalyser()
@@ -153,29 +97,14 @@ EqDisplay::EqDisplay (TransientShaperProcessor& p, int w, const SpectrumAnalyser
     for (int i = 0; i < numNodes; ++i)
     {
         auto& n = nodes[(size_t) i];
-
-        juce::String base;
-        if (i == 0)                 base = "hp";
-        else if (i == numNodes - 1) base = "lp";
-        else                        base = "b" + juce::String (i);
-
-        const auto pre = TransientShaperProcessor::eqId (which, base + "_");
+        const auto pre = TransientShaperProcessor::eqId (which, "b" + juce::String (i + 1) + "_");
 
         n.freq  = p.apvts.getParameter (pre + "freq");
+        n.gain  = p.apvts.getParameter (pre + "gain");
+        n.q     = p.apvts.getParameter (pre + "q");
         n.rFreq = p.apvts.getRawParameterValue (pre + "freq");
-
-        if (isPassNode (i))
-        {
-            n.slope  = p.apvts.getParameter (pre + "slope");
-            n.rSlope = p.apvts.getRawParameterValue (pre + "slope");
-        }
-        else
-        {
-            n.gain  = p.apvts.getParameter (pre + "gain");
-            n.q     = p.apvts.getParameter (pre + "q");
-            n.rGain = p.apvts.getRawParameterValue (pre + "gain");
-            n.rQ    = p.apvts.getRawParameterValue (pre + "q");
-        }
+        n.rGain = p.apvts.getRawParameterValue (pre + "gain");
+        n.rQ    = p.apvts.getRawParameterValue (pre + "q");
     }
 }
 
@@ -214,9 +143,7 @@ float EqDisplay::yToValue (float y) const
 juce::Point<float> EqDisplay::nodePos (int i) const
 {
     const auto& n = nodes[(size_t) i];
-    const float x = freqToX (n.rFreq->load());
-    const float y = isPassNode (i) ? valueToY (0.0f) : valueToY (n.rGain->load() * 0.01f);
-    return { x, y };
+    return { freqToX (n.rFreq->load()), valueToY (n.rGain->load() * 0.01f) };
 }
 
 int EqDisplay::nodeAt (juce::Point<float> p) const
@@ -224,22 +151,14 @@ int EqDisplay::nodeAt (juce::Point<float> p) const
     int best = -1;
     float bestD = 14.0f;
 
-    // le campane hanno la precedenza sui filtri
-    for (int pass = 0; pass < 2; ++pass)
+    for (int i = 0; i < numNodes; ++i)
     {
-        for (int i = 0; i < numNodes; ++i)
+        const float d = nodePos (i).getDistanceFrom (p);
+        if (d < bestD)
         {
-            if (isPassNode (i) != (pass == 1))
-                continue;
-            const float d = nodePos (i).getDistanceFrom (p);
-            if (d < bestD)
-            {
-                bestD = d;
-                best = i;
-            }
+            bestD = d;
+            best = i;
         }
-        if (best >= 0)
-            return best;
     }
     return best;
 }
@@ -263,22 +182,22 @@ void EqDisplay::setParamDefault (juce::RangedAudioParameter* p)
 void EqDisplay::beginGesture (int n)
 {
     auto& nd = nodes[(size_t) n];
-    if (nd.freq) nd.freq->beginChangeGesture();
-    if (nd.gain) nd.gain->beginChangeGesture();
+    nd.freq->beginChangeGesture();
+    nd.gain->beginChangeGesture();
 }
 
 void EqDisplay::endGesture (int n)
 {
     auto& nd = nodes[(size_t) n];
-    if (nd.freq) nd.freq->endChangeGesture();
-    if (nd.gain) nd.gain->endChangeGesture();
+    nd.freq->endChangeGesture();
+    nd.gain->endChangeGesture();
 }
 
 void EqDisplay::paint (juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat();
-    g.setColour (pro::well());
-    g.fillRoundedRectangle (b, 4.0f);
+    g.setColour (ui::well());
+    g.fillRoundedRectangle (b, 6.0f);
 
     const auto area = plot();
     const float zeroY = valueToY (0.0f);
@@ -290,7 +209,7 @@ void EqDisplay::paint (juce::Graphics& g)
         // Griglia delle frequenze
         for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
         {
-            g.setColour (pro::grid());
+            g.setColour (ui::grid());
             g.drawVerticalLine ((int) freqToX (f), area.getY(), area.getBottom());
         }
 
@@ -329,18 +248,9 @@ void EqDisplay::paint (juce::Graphics& g)
         // Griglia dei valori
         for (float v : { -1.0f, -0.5f, 0.0f, 0.5f, 1.0f })
         {
-            g.setColour (v == 0.0f ? pro::border() : pro::grid());
+            g.setColour (v == 0.0f ? ui::line() : ui::grid());
             g.drawHorizontalLine ((int) valueToY (v), area.getX(), area.getRight());
         }
-
-        // Zone escluse dai filtri passa-alto / passa-basso
-        const float hpX = freqToX (nodes[0].rFreq->load());
-        const float lpX = freqToX (nodes[numNodes - 1].rFreq->load());
-        g.setColour (juce::Colours::black.withAlpha (0.35f));
-        if (hpX > area.getX() + 1.0f)
-            g.fillRect (area.getX(), area.getY(), hpX - area.getX(), area.getHeight());
-        if (lpX < area.getRight() - 1.0f)
-            g.fillRect (lpX, area.getY(), area.getRight() - lpX, area.getHeight());
 
         // Curva dell'EQ
         juce::Path curve;
@@ -363,8 +273,8 @@ void EqDisplay::paint (juce::Graphics& g)
     }
 
     // Etichette dei valori (%)
-    g.setFont (pro::font (10.0f));
-    g.setColour (pro::textDim());
+    g.setFont (ui::font (10.0f));
+    g.setColour (ui::textDim());
     for (float v : { -1.0f, -0.5f, 0.0f, 0.5f, 1.0f })
     {
         const juce::String label = (v == 0.0f) ? juce::String ("0")
@@ -380,42 +290,22 @@ void EqDisplay::paint (juce::Graphics& g)
         g.drawText (l.text, juce::Rectangle<float> (freqToX (l.f) - 18.0f, area.getBottom() + 4.0f, 36.0f, 12.0f),
                     juce::Justification::centred);
 
-    // Nodi (prima i filtri, poi le campane sopra)
-    for (int pass = 0; pass < 2; ++pass)
+    // Nodi
+    for (int i = 0; i < numNodes; ++i)
     {
-        for (int i = 0; i < numNodes; ++i)
-        {
-            if (isPassNode (i) != (pass == 0))
-                continue;
+        const auto p = nodePos (i);
+        const bool sel = (i == selected);
+        const bool hot = (i == hover) || (i == dragging);
 
-            const auto p = nodePos (i);
-            const bool sel = (i == selected);
-            const bool hot = (i == hover) || (i == dragging);
-
-            if (isPassNode (i))
-            {
-                const juce::Rectangle<float> r (p.x - 11.0f, p.y - 8.0f, 22.0f, 16.0f);
-                g.setColour (sel ? accent : pro::panel());
-                g.fillRoundedRectangle (r, 3.0f);
-                g.setColour (hot || sel ? accent : accent.withAlpha (0.7f));
-                g.drawRoundedRectangle (r, 3.0f, 1.3f);
-                g.setColour (sel ? pro::bg() : pro::text());
-                g.setFont (pro::font (9.5f, true));
-                g.drawText (i == 0 ? "HP" : "LP", r, juce::Justification::centred);
-            }
-            else
-            {
-                const float rad = hot ? 8.5f : 7.5f;
-                g.setColour (sel ? accent : pro::panel());
-                g.fillEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f);
-                g.setColour (accent);
-                g.drawEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f, 1.6f);
-                g.setColour (sel ? pro::bg() : pro::text());
-                g.setFont (pro::font (10.0f, true));
-                g.drawText (juce::String (i), juce::Rectangle<float> (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f),
-                            juce::Justification::centred);
-            }
-        }
+        const float rad = hot ? 8.5f : 7.5f;
+        g.setColour (sel ? accent : ui::panel());
+        g.fillEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f);
+        g.setColour (accent);
+        g.drawEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f, 1.6f);
+        g.setColour (sel ? ui::well() : ui::text());
+        g.setFont (ui::font (10.0f, true));
+        g.drawText (juce::String (i + 1), juce::Rectangle<float> (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f),
+                    juce::Justification::centred);
     }
 
     // Valori del nodo sotto il mouse
@@ -425,31 +315,23 @@ void EqDisplay::paint (juce::Graphics& g)
         const auto& n = nodes[(size_t) tip];
         const auto p = nodePos (tip);
 
-        juce::String text = formatHz (n.rFreq->load());
-        if (isPassNode (tip))
-        {
-            const char* slopeText[] = { "6 dB/oct", "12 dB/oct", "24 dB/oct" };
-            text += "    " + juce::String (slopeText[juce::jlimit (0, 2, (int) std::round (n.rSlope->load()))]);
-        }
-        else
-        {
-            text += "    " + formatPercent (n.rGain->load()) + "    Q " + juce::String (n.rQ->load(), 2);
-        }
+        const juce::String text = formatHz (n.rFreq->load()) + "    " + formatPercent (n.rGain->load())
+                                  + "    Q " + juce::String (n.rQ->load(), 2);
 
         const float tw = 200.0f, th = 20.0f;
         juce::Rectangle<float> r (juce::jlimit (area.getX(), area.getRight() - tw, p.x - tw * 0.5f),
                                   p.y - 34.0f < area.getY() ? p.y + 14.0f : p.y - 34.0f, tw, th);
-        g.setColour (juce::Colour (0xf0101214));
+        g.setColour (ui::bodyDeep().withAlpha (0.94f));
         g.fillRoundedRectangle (r, 4.0f);
-        g.setColour (pro::border());
+        g.setColour (ui::line());
         g.drawRoundedRectangle (r, 4.0f, 1.0f);
-        g.setColour (pro::text());
-        g.setFont (pro::font (11.0f));
+        g.setColour (ui::text());
+        g.setFont (ui::font (11.0f));
         g.drawText (text, r, juce::Justification::centred);
     }
 
-    g.setColour (pro::border());
-    g.drawRoundedRectangle (b.reduced (0.5f), 4.0f, 1.0f);
+    g.setColour (ui::line());
+    g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.0f);
 }
 
 void EqDisplay::mouseMove (const juce::MouseEvent& e)
@@ -488,15 +370,11 @@ void EqDisplay::mouseDrag (const juce::MouseEvent& e)
         return;
 
     auto& n = nodes[(size_t) dragging];
-    const bool pass = isPassNode (dragging);
 
     // Shift = solo quantita' (gain), Alt = solo frequenza
-    const bool freqLocked = e.mods.isShiftDown() && ! pass;
-    const bool gainLocked = e.mods.isAltDown() || pass;
-
-    if (! freqLocked)
+    if (! e.mods.isShiftDown())
         setParam (n.freq, xToFreq (e.position.x));
-    if (! gainLocked)
+    if (! e.mods.isAltDown())
         setParam (n.gain, yToValue (e.position.y) * 100.0f);
 
     repaint();
@@ -517,23 +395,14 @@ void EqDisplay::mouseDoubleClick (const juce::MouseEvent& e)
         return;
 
     auto& n = nodes[(size_t) h];
-    if (isPassNode (h))
-    {
-        setParamDefault (n.freq);
-    }
-    else
-    {
-        setParamDefault (n.gain);
-        setParamDefault (n.q);
-    }
+    setParamDefault (n.gain);
+    setParamDefault (n.q);
     repaint();
 }
 
 void EqDisplay::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
 {
     const int n = hover >= 0 ? hover : selected;
-    if (isPassNode (n))
-        return;
 
     if (n != selected)
     {
@@ -555,22 +424,23 @@ void EqDisplay::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelD
 //==============================================================================
 EqPanel::EqPanel (TransientShaperProcessor& p, int w, const SpectrumAnalyser& a)
     : proc (p), which (w),
-      accent (w == 0 ? pro::attack() : pro::release()),
+      accent (w == 0 ? ui::attack() : ui::release()),
       display (p, w, a, accent)
 {
     addAndMakeVisible (display);
 
     setupKnob (timeKnob, timeLabel, which == 0 ? "ATTACK TIME" : "RELEASE TIME", 66);
-    timeAtt = std::make_unique<SliderAttachment> (p.apvts, which == 0 ? "attackTime" : "releaseTime", timeKnob);
+    timeAtt = std::make_unique<SliderAttachment> (
+        p.apvts, TransientShaperProcessor::modeParamId (TransientShaperProcessor::modeDraw,
+                                                        which == 0 ? "attackTime" : "releaseTime"), timeKnob);
 
-    setupKnob (freqKnob,  freqLabel,  "FREQ",  58);
-    setupKnob (gainKnob,  gainLabel,  "GAIN",  58);
-    setupKnob (qKnob,     qLabel,     "Q",     58);
-    setupKnob (slopeKnob, slopeLabel, "SLOPE", 62);
+    setupKnob (freqKnob, freqLabel, "FREQ", 58);
+    setupKnob (gainKnob, gainLabel, "GAIN", 58);
+    setupKnob (qKnob,    qLabel,    "Q",    58);
 
     gainKnob.setDoubleClickReturnValue (true, 0.0);
 
-    nodeTitle.setFont (pro::font (11.0f, true));
+    nodeTitle.setFont (ui::font (11.0f, true));
     nodeTitle.setColour (juce::Label::textColourId, accent);
     nodeTitle.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (nodeTitle);
@@ -590,7 +460,7 @@ void EqPanel::setupKnob (juce::Slider& s, juce::Label& l, const juce::String& ca
 
     l.setText (caption, juce::dontSendNotification);
     l.setJustificationType (juce::Justification::centred);
-    l.setFont (pro::font (10.5f));
+    l.setFont (ui::font (10.5f));
     addAndMakeVisible (l);
 }
 
@@ -599,46 +469,29 @@ void EqPanel::selectionChanged (int node)
     freqAtt.reset();
     gainAtt.reset();
     qAtt.reset();
-    slopeAtt.reset();
 
-    const bool pass = (node == 0 || node == EqDisplay::numNodes - 1);
-
-    juce::String base, title;
-    if (node == 0)                             { base = "hp"; title = "HIGH-PASS"; }
-    else if (node == EqDisplay::numNodes - 1)  { base = "lp"; title = "LOW-PASS"; }
-    else                                       { base = "b" + juce::String (node); title = "BAND " + juce::String (node); }
-
-    const auto pre = TransientShaperProcessor::eqId (which, base + "_");
-    nodeTitle.setText (title, juce::dontSendNotification);
+    const auto pre = TransientShaperProcessor::eqId (which, "b" + juce::String (node + 1) + "_");
+    nodeTitle.setText ("BAND " + juce::String (node + 1), juce::dontSendNotification);
 
     freqAtt = std::make_unique<SliderAttachment> (proc.apvts, pre + "freq", freqKnob);
-
-    if (pass)
-        slopeAtt = std::make_unique<SliderAttachment> (proc.apvts, pre + "slope", slopeKnob);
-    else
-    {
-        gainAtt = std::make_unique<SliderAttachment> (proc.apvts, pre + "gain", gainKnob);
-        qAtt    = std::make_unique<SliderAttachment> (proc.apvts, pre + "q", qKnob);
-    }
-
-    gainKnob.setVisible (! pass);  gainLabel.setVisible (! pass);
-    qKnob.setVisible (! pass);     qLabel.setVisible (! pass);
-    slopeKnob.setVisible (pass);   slopeLabel.setVisible (pass);
+    gainAtt = std::make_unique<SliderAttachment> (proc.apvts, pre + "gain", gainKnob);
+    qAtt    = std::make_unique<SliderAttachment> (proc.apvts, pre + "q", qKnob);
 }
 
 void EqPanel::paint (juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat();
-    g.setColour (pro::panel());
-    g.fillRoundedRectangle (b, 6.0f);
-    g.setColour (pro::border());
-    g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.0f);
+    g.setGradientFill (juce::ColourGradient (ui::panel().brighter (0.04f), 0.0f, 0.0f,
+                                             ui::panel().darker (0.1f), 0.0f, b.getBottom(), false));
+    g.fillRoundedRectangle (b, 12.0f);
+    g.setColour (ui::line());
+    g.drawRoundedRectangle (b.reduced (0.5f), 12.0f, 1.0f);
 
     g.setColour (accent);
-    g.fillRect (12.0f, 12.0f, 3.0f, 13.0f);
-    g.setColour (pro::text());
-    g.setFont (pro::font (13.0f, true));
-    g.drawText (which == 0 ? "ATTACK EQ" : "RELEASE EQ", juce::Rectangle<float> (22.0f, 9.0f, 200.0f, 20.0f),
+    g.fillRoundedRectangle (12.0f, 12.0f, 4.0f, 14.0f, 2.0f);
+    g.setColour (ui::text());
+    g.setFont (ui::font (13.0f, true));
+    g.drawText (which == 0 ? "ATTACK EQ" : "RELEASE EQ", juce::Rectangle<float> (24.0f, 9.0f, 200.0f, 20.0f),
                 juce::Justification::centredLeft);
 }
 
@@ -655,14 +508,12 @@ void EqPanel::resized()
     nodeTitle.setBounds (colX, 132, colW, 14);
 
     const int cw = colW / 3;
-    freqLabel.setBounds  (colX,          148, cw, 12);
-    freqKnob.setBounds   (colX,          160, cw, 54);
-    gainLabel.setBounds  (colX + cw,     148, cw, 12);
-    gainKnob.setBounds   (colX + cw,     160, cw, 54);
-    slopeLabel.setBounds (colX + cw,     148, cw, 12);
-    slopeKnob.setBounds  (colX + cw,     160, cw, 54);
-    qLabel.setBounds     (colX + cw * 2, 148, cw, 12);
-    qKnob.setBounds      (colX + cw * 2, 160, cw, 54);
+    freqLabel.setBounds (colX,          148, cw, 12);
+    freqKnob.setBounds  (colX,          160, cw, 54);
+    gainLabel.setBounds (colX + cw,     148, cw, 12);
+    gainKnob.setBounds  (colX + cw,     160, cw, 54);
+    qLabel.setBounds    (colX + cw * 2, 148, cw, 12);
+    qKnob.setBounds     (colX + cw * 2, 160, cw, 54);
 }
 
 //==============================================================================
@@ -671,8 +522,6 @@ void EqPanel::resized()
 DrawPage::DrawPage (TransientShaperProcessor& p)
     : proc (p), attackPanel (p, 0, analyser), releasePanel (p, 1, analyser)
 {
-    setLookAndFeel (&laf);
-
     addAndMakeVisible (attackPanel);
     addAndMakeVisible (releasePanel);
 
@@ -680,21 +529,24 @@ DrawPage::DrawPage (TransientShaperProcessor& p)
     {
         s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 16);
-        s.setColour (juce::Slider::rotarySliderFillColourId, pro::neutral());
+        s.setColour (juce::Slider::rotarySliderFillColourId, ui::accentGlobal());
         s.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f,
                                juce::MathConstants<float>::pi * 2.75f, true);
         addAndMakeVisible (s);
 
         l.setText (caption, juce::dontSendNotification);
         l.setJustificationType (juce::Justification::centred);
-        l.setFont (pro::font (10.5f));
+        l.setFont (ui::font (10.5f));
         addAndMakeVisible (l);
     };
 
     setup (thrKnob, thrLabel, "THRESHOLD");
     setup (outKnob, outLabel, "OUTPUT");
-    thrAtt = std::make_unique<SliderAttachment> (p.apvts, "threshold", thrKnob);
-    outAtt = std::make_unique<SliderAttachment> (p.apvts, "output", outKnob);
+
+    thrAtt = std::make_unique<SliderAttachment> (
+        p.apvts, TransientShaperProcessor::modeParamId (TransientShaperProcessor::modeDraw, "threshold"), thrKnob);
+    outAtt = std::make_unique<SliderAttachment> (
+        p.apvts, TransientShaperProcessor::modeParamId (TransientShaperProcessor::modeDraw, "output"), outKnob);
 
     startTimerHz (30);
 }
@@ -702,7 +554,6 @@ DrawPage::DrawPage (TransientShaperProcessor& p)
 DrawPage::~DrawPage()
 {
     stopTimer();
-    setLookAndFeel (nullptr);
 }
 
 void DrawPage::timerCallback()
@@ -713,19 +564,6 @@ void DrawPage::timerCallback()
     analyser.update (proc);
     attackPanel.repaintDisplay();
     releasePanel.repaintDisplay();
-}
-
-void DrawPage::paint (juce::Graphics& g)
-{
-    g.fillAll (pro::bg());
-
-    const int stripY = kTopPad + kPanelH + kGap + kPanelH + kGap;
-    g.setColour (pro::textDim());
-    g.setFont (pro::font (11.5f));
-    g.drawText ("Drag a node to set its frequency and amount.  Shift = amount only,  Alt = frequency only.",
-                juce::Rectangle<int> (kMargin + 4, stripY + 8, 600, 18), juce::Justification::centredLeft);
-    g.drawText ("Mouse wheel = Q.  Double-click a node = reset.  Raise a node to add attack or release, lower it to reduce it.",
-                juce::Rectangle<int> (kMargin + 4, stripY + 28, 640, 18), juce::Justification::centredLeft);
 }
 
 void DrawPage::resized()

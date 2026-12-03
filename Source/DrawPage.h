@@ -1,40 +1,10 @@
 #pragma once
 
 #include "PluginProcessor.h"
-#include <juce_audio_utils/juce_audio_utils.h>
+#include "Theme.h"
 #include <functional>
 
-// Pagina DRAW: due EQ parametrici (attacco e release) con stile sobrio e professionale.
-
-namespace pro
-{
-    inline juce::Colour bg()      { return juce::Colour (0xff17191c); }
-    inline juce::Colour panel()   { return juce::Colour (0xff1e2125); }
-    inline juce::Colour well()    { return juce::Colour (0xff141619); }
-    inline juce::Colour border()  { return juce::Colour (0xff30343a); }
-    inline juce::Colour grid()    { return juce::Colour (0xff24282d); }
-    inline juce::Colour text()    { return juce::Colour (0xffd5d8dc); }
-    inline juce::Colour textDim() { return juce::Colour (0xff868c95); }
-    inline juce::Colour attack()  { return juce::Colour (0xffe0a24c); }
-    inline juce::Colour release() { return juce::Colour (0xff5ca6d6); }
-    inline juce::Colour neutral() { return juce::Colour (0xffb7bbc1); }
-
-    inline juce::Font font (float height, bool bold = false)
-    {
-        return juce::Font (juce::FontOptions (height, bold ? juce::Font::bold : juce::Font::plain));
-    }
-}
-
-//==============================================================================
-class ProLookAndFeel : public juce::LookAndFeel_V4
-{
-public:
-    ProLookAndFeel();
-
-    void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height,
-                           float sliderPos, float startAngle, float endAngle,
-                           juce::Slider&) override;
-};
+// Pagina DRAW: due EQ (attacco e release) con 5 campane ciascuno.
 
 //==============================================================================
 // Analizzatore di spettro (ingresso / uscita), condiviso dai due EQ
@@ -64,11 +34,11 @@ private:
 };
 
 //==============================================================================
-// Display di un EQ: 7 nodi trascinabili (0 = passa-alto, 1..5 = campane, 6 = passa-basso)
+// Display di un EQ: 5 nodi trascinabili
 class EqDisplay : public juce::Component
 {
 public:
-    static constexpr int numNodes = 7;
+    static constexpr int numNodes = TransientShaperProcessor::numEqNodes;
 
     EqDisplay (TransientShaperProcessor&, int which, const SpectrumAnalyser&, juce::Colour accent);
 
@@ -95,11 +65,7 @@ private:
         std::atomic<float>* rFreq = nullptr;
         std::atomic<float>* rGain = nullptr;
         std::atomic<float>* rQ    = nullptr;
-        std::atomic<float>* rSlope = nullptr;
-        juce::RangedAudioParameter* slope = nullptr;
     };
-
-    static bool isPassNode (int i) { return i == 0 || i == numNodes - 1; }
 
     juce::Rectangle<float> plot() const;
     float freqToX (float f) const;
@@ -119,7 +85,7 @@ private:
     juce::Colour accent;
 
     std::array<Node, numNodes> nodes;
-    int selected = 3, hover = -1, dragging = -1;
+    int selected = 2, hover = -1, dragging = -1;
 };
 
 //==============================================================================
@@ -144,10 +110,10 @@ private:
     juce::Colour accent;
 
     EqDisplay display;
-    juce::Slider timeKnob, freqKnob, gainKnob, qKnob, slopeKnob;
-    juce::Label timeLabel, freqLabel, gainLabel, qLabel, slopeLabel, nodeTitle;
+    juce::Slider timeKnob, freqKnob, gainKnob, qKnob;
+    juce::Label timeLabel, freqLabel, gainLabel, qLabel, nodeTitle;
 
-    std::unique_ptr<SliderAttachment> timeAtt, freqAtt, gainAtt, qAtt, slopeAtt;
+    std::unique_ptr<SliderAttachment> timeAtt, freqAtt, gainAtt, qAtt;
 };
 
 //==============================================================================
@@ -157,9 +123,8 @@ public:
     explicit DrawPage (TransientShaperProcessor&);
     ~DrawPage() override;
 
-    static constexpr int preferredHeight() { return 554; }
+    static constexpr int preferredHeight() { return 566; }
 
-    void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
@@ -168,7 +133,6 @@ private:
     void timerCallback() override;
 
     TransientShaperProcessor& proc;
-    ProLookAndFeel laf;
     SpectrumAnalyser analyser;
     EqPanel attackPanel, releasePanel;
 

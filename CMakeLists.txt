@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # senza, il plugin eredita la versione del Mac usato per compilare e non si carica su macOS piu' vecchi.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
-project(TransientShaper VERSION 0.1.0)
+project(TransientShaper VERSION 0.2.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +33,7 @@ juce_add_plugin(TransientShaper
     PLUGIN_MANUFACTURER_CODE Jsnd
     PLUGIN_CODE Tsh1
     FORMATS ${PLUGIN_FORMATS}
+    PLUGIN_NAME "Jimmy Transient"
     PRODUCT_NAME "Transient Shaper"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -44,8 +45,12 @@ target_sources(TransientShaper PRIVATE
     Source/PluginProcessor.h
     Source/PluginEditor.cpp
     Source/PluginEditor.h
-    Source/DrawPage.h
-    Source/DrawPage.cpp)
+    Source/Theme.cpp
+    Source/Theme.h
+    Source/ScopeDisplay.cpp
+    Source/ScopeDisplay.h
+    Source/DrawPage.cpp
+    Source/DrawPage.h)
 
 target_compile_definitions(TransientShaper PUBLIC
     JUCE_WEB_BROWSER=0

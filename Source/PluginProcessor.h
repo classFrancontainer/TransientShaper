@@ -6,6 +6,10 @@
 class TransientShaperProcessor : public juce::AudioProcessor
 {
 public:
+    // Le tre pagine sono tre modalita' indipendenti: ne lavora una sola alla volta,
+    // gli altri parametri restano memorizzati (utile per il confronto A/B).
+    enum Mode { modeGlobal = 0, modeBands = 1, modeDraw = 2 };
+
     TransientShaperProcessor();
     ~TransientShaperProcessor() override = default;
 
@@ -13,11 +17,12 @@ public:
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using juce::AudioProcessor::processBlock;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "Transient Shaper"; }
+    const juce::String getName() const override { return "Jimmy Transient"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -34,31 +39,22 @@ public:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     juce::AudioProcessorValueTreeState apvts;
 
-    static constexpr int numBands = 3;
-
-    // --- Pagina DRAW: due EQ (0 = attacco, 1 = release) che decidono DOVE agire ---
-    // Ogni EQ ha: filtro passa-alto, 5 campane (freq / gain % / Q), filtro passa-basso.
-    // Il gain di una campana e' la quantita' di attacco (o release) aggiunta a quella frequenza.
-    static constexpr int numDrawBands = 48;   // banco di filtri interno (~1/5 di ottava)
-
-    static float drawCrossover (int i) { return 40.0f * std::pow (1.13911f, (float) i); }   // i = 0..46: 40 Hz .. 16 kHz
-
-    static float drawBandCentre (int k)
+    // Id dei parametri che ogni modalita' ha per conto suo: tempi, soglia, uscita
+    // (name = attackTime / releaseTime / threshold / output)
+    static juce::String modeParamId (int mode, const juce::String& name)
     {
-        if (k <= 0)                return 28.0f;
-        if (k >= numDrawBands - 1) return 18000.0f;
-        return std::sqrt (drawCrossover (k - 1) * drawCrossover (k));
+        if (mode == modeGlobal)
+            return name;
+        return (mode == modeBands ? "bands_" : "draw_") + name;
     }
 
-    static juce::String eqId (int which, const juce::String& name) { return (which == 0 ? "a_" : "r_") + name; }
+    //==========================================================================
+    // Dati per i display
+    static constexpr int numBands = 3;
+    std::array<std::atomic<float>, numBands> bandGainDb {};   // modalita' Bands
+    std::atomic<float> globalGainDb { 0.0f };                 // modalita' Global
 
-    // Risposta dell'EQ alla frequenza data: -1 .. +1 (= -100% .. +100%)
-    float evalEq (int which, float freq) const;
-
-    // Gain applicato in tempo reale a ciascuna banda (dB), letto dalla GUI
-    std::array<std::atomic<float>, numBands> bandGainDb {};
-
-    // Dati pre/post per i display: scritti dal thread audio, letti dalla GUI
+    // Dati pre/post: scritti dal thread audio, letti dalla GUI
     struct ScopeData
     {
         static constexpr int sampleRing = 1 << 14;   // campioni grezzi (per lo spettro)
@@ -96,8 +92,29 @@ public:
 
     ScopeData scope;
 
+    //==========================================================================
+    // Modalita' Draw: due EQ (0 = attacco, 1 = release) con 5 campane ciascuno.
+    // Il gain di una campana (-100..+100 %) e' la quantita' di attacco (o release)
+    // aggiunta o tolta a quella frequenza.
+    static constexpr int numEqNodes   = 5;
+    static constexpr int numDrawBands = 48;   // banco di filtri interno (~1/5 di ottava)
+
+    static float drawCrossover (int i) { return 40.0f * std::pow (1.13911f, (float) i); }   // i = 0..46: 40 Hz .. 16 kHz
+
+    static float drawBandCentre (int k)
+    {
+        if (k <= 0)                return 28.0f;
+        if (k >= numDrawBands - 1) return 18000.0f;
+        return std::sqrt (drawCrossover (k - 1) * drawCrossover (k));
+    }
+
+    static juce::String eqId (int which, const juce::String& name) { return (which == 0 ? "a_" : "r_") + name; }
+
+    // Risposta dell'EQ alla frequenza data: -1 .. +1
+    float evalEq (int which, float freq) const;
+
 private:
-    // Detector differenziale + gain computer per UNA banda (linkato stereo)
+    // Detector differenziale + gain computer
     struct BandDetector
     {
         float fast = 0.f, slow = 0.f, gainDb = 0.f;
@@ -119,7 +136,7 @@ private:
             gS = c (juce::jlimit (0.2f, 2.0f, attMs * 2.0f)); // smoothing del gain
         }
 
-        // ritorna il gain lineare da applicare alla banda
+        // ritorna il gain lineare da applicare
         float process (float peak, float atk, float sus, float thrDb)
         {
             constexpr float maxDiffDb = 12.0f, maxGainDb = 18.0f, depth = 1.5f;
@@ -151,44 +168,48 @@ private:
         std::atomic<float>* relSpeed = nullptr;
     };
 
-    double sr = 44100.0;
+    struct ModeParams
+    {
+        std::atomic<float>* attackTime  = nullptr;
+        std::atomic<float>* releaseTime = nullptr;
+        std::atomic<float>* threshold   = nullptr;
+        std::atomic<float>* output      = nullptr;
+    };
 
+    struct EqRefs
+    {
+        std::array<std::atomic<float>*, numEqNodes> freq {}, gain {}, q {};
+    };
+
+    void resetDsp();
+    void processGlobal (juce::AudioBuffer<float>&, int numCh, int numSamples, float atkMs, float relMs, float thr);
+    void processBands  (juce::AudioBuffer<float>&, int numCh, int numSamples, float atkMs, float relMs, float thr);
+    void processDraw   (juce::AudioBuffer<float>&, int numCh, int numSamples, float atkMs, float relMs, float thr);
+
+    double sr = 44100.0;
+    int lastMode = -1;
+
+    // Global
+    BandDetector globalDet;
+
+    // Bands
     std::array<BandDetector, numBands> bands;
     std::array<BandParams, numBands> bp;
-
-    // Crossover Linkwitz-Riley 4° ordine: xo1 (L|M+H), xo2 (M|H), ap2 = allpass @ xo2 per
-    // allineare in fase la banda bassa
     juce::dsp::LinkwitzRileyFilter<float> xo1, xo2, ap2;
+
+    // Draw
+    std::array<BandDetector, numDrawBands> drawDet;
+    std::array<std::array<juce::dsp::StateVariableTPTFilter<float>, 2>, numDrawBands - 1> drawLP;
+    std::array<EqRefs, 2> eq;
 
     juce::SmoothedValue<float> outGain;
 
-    // Pagina DRAW
-    struct EqRefs
-    {
-        std::array<std::atomic<float>*, 5> bellFreq {}, bellGain {}, bellQ {};
-        std::atomic<float>* hpFreq = nullptr;
-        std::atomic<float>* hpSlope = nullptr;
-        std::atomic<float>* lpFreq = nullptr;
-        std::atomic<float>* lpSlope = nullptr;
-    };
-    std::array<EqRefs, 2> eq;
-
-    void processDraw (juce::AudioBuffer<float>&, int numCh, int numSamples,
-                      float thr, float atkMs, float relMs);
-
-    std::array<BandDetector, numDrawBands> drawDet;
-    std::array<std::array<juce::dsp::StateVariableTPTFilter<float>, 2>, numDrawBands - 1> drawLP;
-    bool wasDrawMode = false;
-    std::atomic<float>* pMode = nullptr;
-
-    std::atomic<float>* pAttack = nullptr;
+    std::array<ModeParams, 3> pm;
+    std::atomic<float>* pMode    = nullptr;
+    std::atomic<float>* pAttack  = nullptr;
     std::atomic<float>* pSustain = nullptr;
-    std::atomic<float>* pAttackTime = nullptr;
-    std::atomic<float>* pReleaseTime = nullptr;
-    std::atomic<float>* pThreshold = nullptr;
-    std::atomic<float>* pOutput = nullptr;
-    std::atomic<float>* pXover1 = nullptr;
-    std::atomic<float>* pXover2 = nullptr;
+    std::atomic<float>* pXover1  = nullptr;
+    std::atomic<float>* pXover2  = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TransientShaperProcessor)
 };
