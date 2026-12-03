@@ -47,17 +47,53 @@ jobs:
           SH
           chmod +x scripts/postinstall
 
-          # pacchetto VST3 (non rilocabile: va sempre in /Library/Audio/Plug-Ins/VST3)
-          pkgbuild --analyze --root pkgroot/vst3 vst3.plist
-          /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" vst3.plist
+          # Pacchetti: bundle NON rilocabili e sempre sovrascritti (anche alla stessa versione).
+          # I file di configurazione sono scritti a mano per non dipendere dall'analisi automatica.
+          cat > vst3.plist << 'PL'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <array>
+            <dict>
+              <key>BundleHasStrictIdentifier</key>
+              <false/>
+              <key>BundleIsRelocatable</key>
+              <false/>
+              <key>BundleIsVersionChecked</key>
+              <false/>
+              <key>RootRelativeBundlePath</key>
+              <string>Transient Shaper.vst3</string>
+            </dict>
+          </array>
+          </plist>
+          PL
+
+          cat > au.plist << 'PL'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <array>
+            <dict>
+              <key>BundleHasStrictIdentifier</key>
+              <false/>
+              <key>BundleIsRelocatable</key>
+              <false/>
+              <key>BundleIsVersionChecked</key>
+              <false/>
+              <key>RootRelativeBundlePath</key>
+              <string>Transient Shaper.component</string>
+            </dict>
+          </array>
+          </plist>
+          PL
+
+          # pacchetto VST3
           pkgbuild --root pkgroot/vst3 --component-plist vst3.plist \
             --install-location /Library/Audio/Plug-Ins/VST3 \
             --identifier com.JIMMYSOUND.transientshaper.vst3 --version 0.1.0 \
             --scripts scripts vst3.pkg
 
           # pacchetto AU
-          pkgbuild --analyze --root pkgroot/au au.plist
-          /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" au.plist
           pkgbuild --root pkgroot/au --component-plist au.plist \
             --install-location /Library/Audio/Plug-Ins/Components \
             --identifier com.JIMMYSOUND.transientshaper.au --version 0.1.0 \
