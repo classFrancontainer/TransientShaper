@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "Theme.h"
+#include <juce_dsp/juce_dsp.h>
 
 // Display principale: spettro pre/post oppure forma d'onda pre/post.
 // Con showBands = true mostra le 3 fasce di frequenza (pagina Bands), altrimenti nessuna fascia (pagina Global).

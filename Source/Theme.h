@@ -45,7 +45,7 @@ namespace ui
         return juce::Font (juce::FontOptions (height, bold ? juce::Font::bold : juce::Font::plain));
     }
 
-    inline const char* versionText() { return "alpha 2.0"; }
+    inline const char* versionText() { return "alpha 2.1"; }
 
     void drawPanel (juce::Graphics&, juce::Rectangle<float> r, juce::Colour accent);
     void drawWaveIcon (juce::Graphics&, float cx, float cy, juce::Colour);

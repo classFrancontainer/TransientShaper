@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "Theme.h"
+#include <juce_dsp/juce_dsp.h>
 #include <functional>
 
 // Pagina DRAW: due EQ (attacco e release) con 5 campane ciascuno.

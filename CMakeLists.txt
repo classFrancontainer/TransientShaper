@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # senza, il plugin eredita la versione del Mac usato per compilare e non si carica su macOS piu' vecchi.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
-project(TransientShaper VERSION 0.2.0)
+project(TransientShaper VERSION 0.2.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,6 +43,7 @@ juce_add_plugin(TransientShaper
 target_sources(TransientShaper PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginProcessor.h
+    Source/TransientDSP.h
     Source/PluginEditor.cpp
     Source/PluginEditor.h
     Source/Theme.cpp
