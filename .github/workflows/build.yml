@@ -1,0 +1,160 @@
+name: Build plugin
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -B build -A x64
+
+      - name: Configure (macOS, universal arm64 + x86_64)
+        if: runner.os == 'macOS'
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCOPY_AFTER_BUILD=OFF -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Create PKG installer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ART=build/TransientShaper_artefacts/Release
+          mkdir -p pkgroot/vst3 pkgroot/au scripts_vst3 scripts_au
+          cp -R "$ART/VST3/Transient Shaper.vst3" pkgroot/vst3/
+          cp -R "$ART/AU/Transient Shaper.component" pkgroot/au/
+
+          # firma ad-hoc (richiesta dai Mac Apple Silicon)
+          codesign --force --deep -s - "pkgroot/vst3/Transient Shaper.vst3"
+          codesign --force --deep -s - "pkgroot/au/Transient Shaper.component"
+
+          # --- Script di installazione: reinstallare sovrascrive sempre la versione precedente ---
+          # PRIMA: toglie la vecchia copia (anche quella nella cartella utente), cosi' non restano file vecchi
+          cat > scripts_vst3/preinstall << 'SH'
+          #!/bin/bash
+          rm -rf "/Library/Audio/Plug-Ins/VST3/Transient Shaper.vst3"
+          U=$(stat -f%Su /dev/console 2>/dev/null)
+          H=$(dscl . -read "/Users/$U" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+          if [ -n "$H" ] && [ -d "$H/Library" ]; then
+            rm -rf "$H/Library/Audio/Plug-Ins/VST3/Transient Shaper.vst3"
+          fi
+          exit 0
+          SH
+
+          cat > scripts_au/preinstall << 'SH'
+          #!/bin/bash
+          rm -rf "/Library/Audio/Plug-Ins/Components/Transient Shaper.component"
+          U=$(stat -f%Su /dev/console 2>/dev/null)
+          H=$(dscl . -read "/Users/$U" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+          if [ -n "$H" ] && [ -d "$H/Library" ]; then
+            rm -rf "$H/Library/Audio/Plug-Ins/Components/Transient Shaper.component"
+          fi
+          exit 0
+          SH
+
+          # DOPO: toglie il blocco di macOS e fa rileggere gli Audio Unit (niente riavvio, niente cache vecchia)
+          cat > scripts_vst3/postinstall << 'SH'
+          #!/bin/bash
+          xattr -cr "/Library/Audio/Plug-Ins/VST3/Transient Shaper.vst3" 2>/dev/null
+          exit 0
+          SH
+
+          cat > scripts_au/postinstall << 'SH'
+          #!/bin/bash
+          xattr -cr "/Library/Audio/Plug-Ins/Components/Transient Shaper.component" 2>/dev/null
+          killall -9 AudioComponentRegistrar 2>/dev/null
+          exit 0
+          SH
+          chmod +x scripts_vst3/* scripts_au/*
+
+          # Pacchetti: bundle NON rilocabili e sempre sovrascritti (anche alla stessa versione).
+          cat > vst3.plist << 'PL'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <array>
+            <dict>
+              <key>BundleHasStrictIdentifier</key>
+              <false/>
+              <key>BundleIsRelocatable</key>
+              <false/>
+              <key>BundleIsVersionChecked</key>
+              <false/>
+              <key>RootRelativeBundlePath</key>
+              <string>Transient Shaper.vst3</string>
+            </dict>
+          </array>
+          </plist>
+          PL
+
+          cat > au.plist << 'PL'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <array>
+            <dict>
+              <key>BundleHasStrictIdentifier</key>
+              <false/>
+              <key>BundleIsRelocatable</key>
+              <false/>
+              <key>BundleIsVersionChecked</key>
+              <false/>
+              <key>RootRelativeBundlePath</key>
+              <string>Transient Shaper.component</string>
+            </dict>
+          </array>
+          </plist>
+          PL
+
+          # il numero di versione cresce a ogni build
+          VER="0.2.${{ github.run_number }}"
+
+          pkgbuild --root pkgroot/vst3 --component-plist vst3.plist \
+            --install-location /Library/Audio/Plug-Ins/VST3 \
+            --identifier com.JIMMYSOUND.transientshaper.vst3 --version "$VER" \
+            --scripts scripts_vst3 vst3.pkg
+
+          pkgbuild --root pkgroot/au --component-plist au.plist \
+            --install-location /Library/Audio/Plug-Ins/Components \
+            --identifier com.JIMMYSOUND.transientshaper.au --version "$VER" \
+            --scripts scripts_au au.pkg
+
+          # installer unico
+          productbuild --package vst3.pkg --package au.pkg TransientShaper-macOS.pkg
+
+      - name: Create DMG (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ART=build/TransientShaper_artefacts/Release
+          mkdir -p dmg
+          cp -R pkgroot/vst3/"Transient Shaper.vst3" dmg/
+          cp -R pkgroot/au/"Transient Shaper.component" dmg/
+          ln -s /Library/Audio/Plug-Ins/VST3 "dmg/Trascina qui il VST3"
+          ln -s /Library/Audio/Plug-Ins/Components "dmg/Trascina qui l'AU"
+          hdiutil create -volname "Transient Shaper" -srcfolder dmg -ov -format UDZO TransientShaper-macOS.dmg
+
+      - name: Upload (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TransientShaper-Windows-VST3
+          path: build/TransientShaper_artefacts/Release/VST3
+
+      - name: Upload (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TransientShaper-macOS
+          path: |
+            TransientShaper-macOS.pkg
+            TransientShaper-macOS.dmg
